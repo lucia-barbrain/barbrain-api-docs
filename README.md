@@ -1,6 +1,6 @@
 # BarBrain's Inventory API - User Guide
 
-> **Last Updated:** January 9, 2026  
+> **Last Updated:** January 14, 2026  
 > **Owner:** Lucia Schlegel  
 > **Status:** Published
 
@@ -44,7 +44,10 @@ API tokens are managed by company admins through the BarBrain app or API.
 
 ### Rotating Tokens
 
-Rotate tokens regularly (before expiration)
+Rotate tokens regularly (before expiration). You can rotate tokens in two ways:
+
+1. **Through the web app** (shown below) - for manual rotation by admins
+2. **Self-service API** (`POST /rotate-token`) - for automated rotation by the token itself (see [Token Management API](#rotating-a-token-self-service))
 
 ![Rotate Token](images/step4.png)
 
@@ -405,7 +408,7 @@ curl -X GET "https://api.barbrain.com/v2-live/companies/{companyId}/api-tokens" 
   -H "Authorization: Bearer <firebase_id_token>"
 ```
 
-### Rotating a Token
+### Rotating a Token (Admin)
 
 **Endpoint:** `POST /companies/{companyId}/api-tokens/{tokenId}/rotate`
 
@@ -421,6 +424,56 @@ curl -X POST "https://api.barbrain.com/v2-live/companies/{companyId}/api-tokens/
 ```
 
 This returns a new token and immediately revokes the old one.
+
+### Rotating a Token (Self-Service)
+
+**Endpoint:** `POST /rotate-token`
+
+**Requirements:**
+
+- API token authentication (the token to be rotated)
+
+This endpoint allows an API token to rotate itself without requiring Firebase authentication. This is useful for automated systems that need to rotate their own tokens programmatically.
+
+```bash
+curl -X POST "https://api.barbrain.com/v2-live/rotate-token" \
+  -H "Authorization: Bearer <api_token>"
+```
+
+**Response:**
+
+```json
+{
+  "id": "token-uuid-456",
+  "token": "new_token_64_hex_characters...",
+  "name": "Daily Inventory Sync",
+  "expiresAt": 1737158400000
+}
+```
+
+The old token is immediately revoked upon successful rotation. Use the new token for all subsequent requests.
+
+**Use case example - Automated rotation in a cron job:**
+
+```bash
+#!/bin/bash
+
+# Rotate token and update stored value
+NEW_TOKEN_RESPONSE=$(curl -s -X POST "https://api.barbrain.com/v2-live/rotate-token" \
+  -H "Authorization: Bearer ${BARBRAIN_API_TOKEN}")
+
+# Extract new token
+NEW_TOKEN=$(echo "$NEW_TOKEN_RESPONSE" | jq -r '.token')
+
+if [ "$NEW_TOKEN" != "null" ] && [ -n "$NEW_TOKEN" ]; then
+  # Update token in secrets manager or environment
+  # Example: aws secretsmanager update-secret --secret-id barbrain-token --secret-string "$NEW_TOKEN"
+  echo "Token rotated successfully"
+else
+  echo "Token rotation failed: $NEW_TOKEN_RESPONSE" >&2
+  exit 1
+fi
+```
 
 ### Revoking a Token
 
@@ -447,6 +500,8 @@ curl -X DELETE "https://api.barbrain.com/v2-live/companies/{companyId}/api-token
 ### Token Rotation
 - Set up automated token rotation before expiration
 - Default expiration is 30 days; plan rotation at ~25 days
+- Use the self-service `POST /rotate-token` endpoint for automated systems
+- Store the new token immediately after rotation; the old token is revoked
 
 ### Error Handling
 - Implement retry logic with exponential backoff
