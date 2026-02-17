@@ -1,6 +1,6 @@
 # BarBrain's Inventory API - User Guide
 
-> **Last Updated:** January 14, 2026  
+> **Last Updated:** February 17, 2026
 > **Owner:** Lucia Schlegel  
 > **Status:** Published
 
@@ -79,6 +79,8 @@ GET https://api.barbrain.com/v2-live/fetchInventories
 | --- | --- | --- | --- |
 | `dateFrom` | ISO 8601 | No | Filter inventories created on or after this date |
 | `dateTo` | ISO 8601 | No | Filter inventories created on or before this date |
+
+> **Recommended:** When polling on a schedule (e.g., daily cron job), always provide `dateFrom` and `dateTo` to fetch only new inventories. Without date filters, the endpoint returns the **entire inventory history**, which can result in large responses and duplicated data if not handled properly. See [Data Integration Guide](#data-integration-guide) for details.
 
 ### Example Requests
 
@@ -239,6 +241,97 @@ Returned when the company associated with the token no longer exists.
   }
 }
 ```
+
+---
+
+## Data Integration Guide
+
+### Understanding the Response Structure
+
+The `/fetchInventories` endpoint returns a **nested structure**:
+
+```
+Response
+└── inventories[]              ← One entry per inventory (a specific shelf counted at a specific time)
+    └── rows[]                 ← One entry per product in that inventory
+```
+
+Each **inventory** represents a single stock count event on a specific shelf at a specific time. If your company has 5 shelves counted daily, you will receive 5 inventory objects per day, each containing rows for the products on that shelf.
+
+> **Important:** The same product (same `productId`) will appear in **multiple inventories** if it exists on multiple shelves or was counted on different dates. This is expected behavior — each row represents the stock level of that product at that specific location and time.
+
+### Avoiding Duplicate Data
+
+The `/fetchInventories` endpoint is **stateless** — it returns all inventories matching the requested date range every time it is called. It does not track what has already been fetched. This means:
+
+- Calling the endpoint **twice with the same parameters** returns the **same data**
+- Calling the endpoint **without date filters** returns the **entire inventory history**
+- Calling the endpoint with **overlapping date ranges** returns inventories that fall in both ranges
+
+If you are syncing data to your own database on a regular schedule, you **must** handle deduplication on your side. Failing to do so will result in duplicated rows growing with every API call.
+
+### Recommended: Use `inventoryId` as a Unique Key
+
+Each inventory object has a unique `inventoryId`. Use this as the primary key or deduplication key when storing data:
+
+| Strategy | Description |
+| --- | --- |
+| **UPSERT / MERGE** | Before inserting, check if an inventory with the same `inventoryId` already exists. If so, update it instead of creating a duplicate. |
+| **INSERT IF NOT EXISTS** | Skip insertion when the `inventoryId` is already present in your database. |
+| **Staging table** | Insert raw API responses into a staging table, then merge into your main table using `inventoryId` as the join key. |
+
+**SQL Server example (MERGE):**
+
+```sql
+MERGE INTO [dbo].[Inventory] AS target
+USING @StagingInventory AS source
+ON target.inventoryId = source.inventoryId
+WHEN NOT MATCHED THEN
+    INSERT (inventoryId, inventoryDate, shelfId, shelfName, creatorName, creatorEmail, totalValue, totalItems)
+    VALUES (source.inventoryId, source.inventoryDate, source.shelfId, source.shelfName, source.creatorName, source.creatorEmail, source.totalValue, source.totalItems);
+```
+
+For rows within an inventory, the combination of `inventoryId` + `productId` is unique:
+
+```sql
+MERGE INTO [dbo].[Row] AS target
+USING @StagingRow AS source
+ON target.inventoryId = source.inventoryId AND target.productId = source.productId
+WHEN NOT MATCHED THEN
+    INSERT (productId, productName, fullUnits, openedUnits, totalUnits, pricePerUnit, totalValue, inventoryId)
+    VALUES (source.productId, source.productName, source.fullUnits, source.openedUnits, source.totalUnits, source.pricePerUnit, source.totalValue, source.inventoryId);
+```
+
+### Recommended: Use Narrow Date Windows
+
+When polling on a schedule, always use `dateFrom` and `dateTo` to request only the data you need:
+
+| Schedule | Recommended parameters |
+| --- | --- |
+| Daily (e.g., 1 AM) | `dateFrom=yesterday 00:00Z`, `dateTo=today 00:00Z` |
+| Hourly | `dateFrom=1 hour ago`, `dateTo=now` |
+| Weekly | `dateFrom=7 days ago`, `dateTo=now` |
+
+> **Avoid** calling the endpoint without date filters on a recurring schedule. Without filters, the endpoint returns the full inventory history, and the response size will grow over time.
+
+**Example — Daily sync with narrow window (Python):**
+
+```python
+from datetime import datetime, timedelta
+
+# Only fetch inventories created since the last sync
+yesterday = datetime.utcnow().replace(hour=0, minute=0, second=0) - timedelta(days=1)
+today = datetime.utcnow().replace(hour=0, minute=0, second=0)
+
+data = fetch_inventories(date_from=yesterday, date_to=today)
+```
+
+### Summary of Best Practices for Data Integration
+
+1. **Always use `dateFrom` / `dateTo`** to limit the response to new data only
+2. **Always deduplicate** using `inventoryId` (for inventories) and `inventoryId` + `productId` (for rows)
+3. **Use UPSERT/MERGE** instead of plain INSERT when writing to your database
+4. **Store `inventoryId`** as a unique key — this is guaranteed to be unique across all inventories
 
 ---
 
@@ -516,6 +609,8 @@ curl -X DELETE "https://api.barbrain.com/v2-live/companies/{companyId}/api-token
 - Parse dates as ISO 8601 strings
 - Handle null/optional fields gracefully
 - Store raw responses for audit purposes
+- **Always deduplicate** using `inventoryId` as a unique key (see [Data Integration Guide](#data-integration-guide))
+- Use `dateFrom`/`dateTo` filters to avoid re-fetching the entire history on each call
 
 ---
 
