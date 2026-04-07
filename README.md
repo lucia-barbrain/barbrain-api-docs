@@ -1,10 +1,12 @@
 # BarBrain's Inventory API - User Guide
 
-> **Last Updated:** February 17, 2026
-> **Owner:** Lucia Schlegel  
+> **Last Updated:** April 7, 2026
+> **Owner:** BarBrain GmbH
 > **Status:** Published
 
 This guide explains how to use the BarBrain Inventory API to fetch inventory data programmatically, typically for cron jobs or external integrations.
+
+> **Interactive API Reference:** Explore and test the API in the [Swagger UI](https://app.swaggerhub.com/apis-docs/barbrain/barbrain-inventory-api/1.0.0).
 
 ## Overview
 
@@ -105,7 +107,7 @@ curl -X GET "https://api.barbrain.com/v2-live/fetchInventories?dateFrom=2025-01-
 DATE_FROM=$(date -u -v-1d +"%Y-%m-%dT00:00:00Z")
 DATE_TO=$(date -u +"%Y-%m-%dT23:59:59Z")
 
-curl -X GET "https://api.barbrain.com/fetchInventories?dateFrom=${DATE_FROM}&dateTo=${DATE_TO}" \
+curl -X GET "https://api.barbrain.com/v2-live/fetchInventories?dateFrom=${DATE_FROM}&dateTo=${DATE_TO}" \
   -H "Authorization: Bearer a1b2c3d4e5f6..."
 ```
 
@@ -224,7 +226,7 @@ Returned when the API token is invalid, expired, or revoked.
 
 **Possible causes:**
 
-- Token is expired (check expiring date on User's API Token Dashboard)
+- Token is expired (check expiration date on User's API Token Dashboard)
 - Token has been revoked
 - Token string is malformed or incorrect
 - Missing `Authorization` header
